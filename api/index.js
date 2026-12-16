@@ -144,6 +144,7 @@ module.exports = async (req, res) => {
     }
     if (msg.startsWith('签到')) {
       if (!userId) return res.status(200).send('❌ 缺少参数：userId 为必填项');
+      console.log('签到请求 rawUrl=', rawUrl, 'userId=', userId);
       return res.status(200).send(await handleCheckin(token, String(userId), String(userName), String(groupId)));
     }
     return res.status(200).send('💡 发送"签到"进行每日签到\n发送"排行榜"查看签到排行');
