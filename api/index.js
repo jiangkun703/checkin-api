@@ -65,9 +65,9 @@ async function handleCheckin(token, userId, userName, groupId) {
   const todayRecord = mine.find(r => r.checkin_date === today);
   const todayCount = data.checkins.filter(r => r.group_id === groupId && r.checkin_date === today).length;
 
+  const nowStr = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
   if (todayRecord) {
-    const rank = groupRanking(data, groupId).findIndex(r => r.user_id === userId) + 1;
-    return `${userName}，你今天已经签到过了！\n📅 已连续签到 ${todayRecord.total_days} 天\n🏆 当前排名第 ${rank} 名`;
+    return `${userName}\n已连续签到：${todayRecord.total_days}天\n签到时间：${nowStr}\n（今天已经签到过了）`;
   }
 
   const yesterdayRecord = mine.find(r => r.checkin_date === yesterday);
@@ -81,8 +81,7 @@ async function handleCheckin(token, userId, userName, groupId) {
     created_at: new Date().toISOString(),
   });
   await writeData(token, data);
-  const rank = groupRanking(data, groupId).findIndex(r => r.user_id === userId) + 1;
-  return `✅ 签到成功！\n👤 ${userName}\n📅 已连续签到 ${totalDays} 天\n🎯 今日第 ${todayCount + 1} 个签到\n🏆 当前排名第 ${rank} 名`;
+  return `${userName}\n已连续签到：${totalDays}天\n签到时间：${nowStr}`;
 }
 
 async function handleRanking(token, groupId) {
