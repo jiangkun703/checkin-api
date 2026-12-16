@@ -1,5 +1,5 @@
 // 微信群签到API - PKC插件调用版
-// 部署：Vercel + Upstash Redis（Vercel后台 Storage 里绑定 Upstash，环境变量自动注入）
+// 部署：Vercel + Vercel Blob（私有存储，BLOB_READ_WRITE_TOKEN 由绑定自动注入）
 // 调用：GET /api?msg=签到&userId=xxx&userName=xxx&groupId=xxx
 //       GET /api?msg=排行榜&groupId=xxx
 // 返回：纯文本，PKC 直接转发到群里
@@ -9,34 +9,40 @@ function beijingDate(offsetDays = 0) {
   return now.toISOString().split('T')[0];
 }
 
-function redisConfig() {
-  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-  return url && token ? { url, token } : null;
+const BLOB_PATH = 'checkin-data.json';
+
+function blobToken() {
+  return process.env.BLOB_READ_WRITE_TOKEN || null;
 }
 
-async function redisCmd(cfg, args) {
-  const resp = await fetch(cfg.url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(args),
+// 读数据：先 list 找到文件，再带 token 下载（私有 Blob）
+async function readData(token) {
+  const listResp = await fetch(`https://blob.vercel-storage.com/?prefix=${encodeURIComponent(BLOB_PATH)}&limit=1`, {
+    headers: { Authorization: `Bearer ${token}` },
   });
-  if (!resp.ok) throw new Error(`Redis HTTP ${resp.status}`);
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
-  return data.result;
+  if (!listResp.ok) throw new Error(`Blob list HTTP ${listResp.status}`);
+  const { blobs } = await listResp.json();
+  const blob = (blobs || []).find(b => b.pathname === BLOB_PATH);
+  if (!blob) return { checkins: [] };
+  const resp = await fetch(blob.url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!resp.ok) return { checkins: [] };
+  try { return await resp.json(); } catch { return { checkins: [] }; }
 }
 
-const DATA_KEY = 'checkin_data_v2';
-
-async function readData(cfg) {
-  const value = await redisCmd(cfg, ['GET', DATA_KEY]);
-  if (!value) return { checkins: [] };
-  try { return JSON.parse(value); } catch { return { checkins: [] }; }
-}
-
-async function writeData(cfg, data) {
-  await redisCmd(cfg, ['SET', DATA_KEY, JSON.stringify(data)]);
+async function writeData(token, data) {
+  const resp = await fetch(`https://blob.vercel-storage.com/${BLOB_PATH}`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'x-api-version': '7',
+      'x-content-type': 'application/json',
+      'x-add-random-suffix': '0',
+      'x-allow-overwrite': '1',
+      'x-cache-control-max-age': '0',
+    },
+    body: JSON.stringify(data),
+  });
+  if (!resp.ok) throw new Error(`Blob put HTTP ${resp.status}`);
 }
 
 function groupRanking(data, groupId) {
@@ -50,8 +56,8 @@ function groupRanking(data, groupId) {
     .sort((a, b) => b.total_days - a.total_days || a.checkin_date.localeCompare(b.checkin_date));
 }
 
-async function handleCheckin(cfg, userId, userName, groupId) {
-  const data = await readData(cfg);
+async function handleCheckin(token, userId, userName, groupId) {
+  const data = await readData(token);
   const today = beijingDate(0);
   const yesterday = beijingDate(-1);
   const mine = data.checkins.filter(r => r.user_id === userId && r.group_id === groupId);
@@ -73,13 +79,13 @@ async function handleCheckin(cfg, userId, userName, groupId) {
     total_days: totalDays,
     created_at: new Date().toISOString(),
   });
-  await writeData(cfg, data);
+  await writeData(token, data);
   const rank = groupRanking(data, groupId).findIndex(r => r.user_id === userId) + 1;
   return `✅ 签到成功！\n👤 ${userName}\n📅 已连续签到 ${totalDays} 天\n🎯 今日第 ${todayCount + 1} 个签到\n🏆 当前排名第 ${rank} 名`;
 }
 
-async function handleRanking(cfg, groupId) {
-  const data = await readData(cfg);
+async function handleRanking(token, groupId) {
+  const data = await readData(token);
   const top = groupRanking(data, groupId).slice(0, 10);
   if (top.length === 0) return '📊 签到排行榜\n\n暂无签到记录，快来抢第一！';
   let message = '📊 签到排行榜 Top 10\n\n';
@@ -104,17 +110,17 @@ module.exports = async (req, res) => {
     const userName = params.userName || params.user_name || '群友';
     const groupId = params.groupId || params.group_id || 'default';
 
-    const cfg = redisConfig();
-    if (!cfg) {
-      return res.status(500).send('❌ 数据库未绑定：请在 Vercel 项目 Storage 里绑定 Upstash Redis 后重新部署');
+    const token = blobToken();
+    if (!token) {
+      return res.status(500).send('❌ 数据库未绑定：请在 Vercel 项目 Storage 里绑定 Blob 后重新部署');
     }
 
     if (msg === '排行榜' || params.action === 'ranking') {
-      return res.status(200).send(await handleRanking(cfg, groupId));
+      return res.status(200).send(await handleRanking(token, String(groupId)));
     }
     if (msg === '签到') {
       if (!userId) return res.status(200).send('❌ 缺少参数：userId 为必填项');
-      return res.status(200).send(await handleCheckin(cfg, String(userId), String(userName), String(groupId)));
+      return res.status(200).send(await handleCheckin(token, String(userId), String(userName), String(groupId)));
     }
     return res.status(200).send('💡 发送"签到"进行每日签到\n发送"排行榜"查看签到排行');
   } catch (error) {
