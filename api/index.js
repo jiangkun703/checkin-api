@@ -128,7 +128,11 @@ module.exports = async (req, res) => {
       }
     }
     if (!userId && msg.startsWith('签到') && msg.length > 2) userId = msg.slice(2);
-    const userName = params.userName || params.user_name || userId || '群友';
+    // 统一清理 userId：去掉前缀、只取最后一段，存库和显示都用干净名
+    if (userId) userId = String(userId).trim().split(/\s+/).pop();
+    // PKC 传来的网名可能带群昵称前缀（如「请叫我小帆 张三」），只取最后一段
+    const cleanName = (s) => String(s).trim().split(/\s+/).pop() || '群友';
+    const userName = cleanName(params.userName || params.user_name || userId || '群友');
 
     const token = blobToken();
     if (!token) {
