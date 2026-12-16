@@ -39,6 +39,7 @@ async function writeData(token, data) {
       'x-add-random-suffix': '0',
       'x-allow-overwrite': '1',
       'x-cache-control-max-age': '0',
+      'x-vercel-blob-access': 'private',
     },
     body: JSON.stringify(data),
   });
