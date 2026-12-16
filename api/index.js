@@ -106,20 +106,39 @@ module.exports = async (req, res) => {
 
   try {
     const params = { ...(req.query || {}), ...(typeof req.body === 'object' && req.body ? req.body : {}) };
-    const msg = (params.msg || '').trim();
-    const userId = params.userId || params.user_id || '';
-    const userName = params.userName || params.user_name || '群友';
-    const groupId = params.groupId || params.group_id || 'default';
+    // PKC 拼接方式未知：把原始 URL 里 msg 之后、以及无 = 号的参数都兜底解析
+    const rawUrl = decodeURIComponent(req.url || '');
+    const msgMatch = rawUrl.match(/msg=([^&\s]+)/);
+    const msg = ((params.msg || (msgMatch && msgMatch[1]) || '')).trim();
+    const groupMatch = rawUrl.match(/groupId=([^&\s]+)/);
+    const groupId = params.groupId || params.group_id || (groupMatch && groupMatch[1]) || 'default';
+    let userId = params.userId || params.user_id || '';
+    if (!userId) {
+      // 形如 ?msg=签到&groupId=群1&userId=网名 / &userId网名 / ?msg=签到网名
+      const m = rawUrl.match(/userId=?([^&\s]+)/);
+      if (m) userId = m[1];
+    }
+    if (!userId) {
+      // 无 = 号的裸参数（如 PKC 把网名直接拼在 ? 后面）
+      for (const [k, v] of Object.entries(params)) {
+        if (!['msg', 'groupId', 'group_id', 'action'].includes(k) && (v === '' || v == null)) {
+          userId = k;
+          break;
+        }
+      }
+    }
+    if (!userId && msg.startsWith('签到') && msg.length > 2) userId = msg.slice(2);
+    const userName = params.userName || params.user_name || userId || '群友';
 
     const token = blobToken();
     if (!token) {
       return res.status(500).send('❌ 数据库未绑定：请在 Vercel 项目 Storage 里绑定 Blob 后重新部署');
     }
 
-    if (msg === '排行榜' || params.action === 'ranking') {
+    if (msg.startsWith('排行榜') || params.action === 'ranking') {
       return res.status(200).send(await handleRanking(token, String(groupId)));
     }
-    if (msg === '签到') {
+    if (msg.startsWith('签到')) {
       if (!userId) return res.status(200).send('❌ 缺少参数：userId 为必填项');
       return res.status(200).send(await handleCheckin(token, String(userId), String(userName), String(groupId)));
     }
