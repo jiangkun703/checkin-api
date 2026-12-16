@@ -1,9 +1,1 @@
-{
-  "name": "checkin-api",
-  "version": "1.0.0",
-  "description": "签到API",
-  "main": "api/index.js",
-  "dependencies": {
-    "redis": "^4.6.0"
-  }
-}
+{"description":"微信群签到API（PKC插件调用，Vercel + Upstash Redis）","engines":{"node":">=18"},"main":"api/index.js","name":"checkin-api","version":"2.0.0"}
